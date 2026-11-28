@@ -16,7 +16,7 @@ const bool = z
 
 const ConfigSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL: z.string().url(),
+  DATABASE_URL: z.url(),
 
   PORT: z.coerce.number().int().positive().default(3000),
   API_KEY: z.string().min(8).optional(),
