@@ -46,3 +46,6 @@ export const LIMITS = {
   rawOutputMax: 2_000,
   lastErrorMax: 1_000,
 } as const;
+
+/** Embedding size: Voyage's 4-series default, and the size of the tickets.embedding column. */
+export const EMBEDDING_DIMENSIONS = 1024;

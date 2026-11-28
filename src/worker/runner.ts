@@ -1,9 +1,15 @@
 import type { Logger } from 'pino';
 import type { Db } from '../db/client.ts';
+import type { Embedder } from '../embeddings/types.ts';
 import type { LlmProvider } from '../llm/types.ts';
 import type { BreakerState, CircuitBreaker } from './circuitBreaker.ts';
 import { claimNextTicket, releaseClaimForShutdown, type Claim, type WorkerId } from './claim.ts';
-import { processTicket, type ProviderSignal, type WorkerSettings } from './processTicket.ts';
+import {
+  processTicket,
+  type DuplicateSettings,
+  type ProviderSignal,
+  type WorkerSettings,
+} from './processTicket.ts';
 
 export interface RunnerSettings extends WorkerSettings {
   /** Parallel slots. Each claims one ticket only when free, so a lease starts when work starts. */
@@ -24,6 +30,9 @@ export interface RunnerOptions {
   readonly settings: RunnerSettings;
   readonly random: () => number;
   readonly now: () => number;
+  /** Duplicate detection runs only when an embedder is given. */
+  readonly embedder?: Embedder;
+  readonly duplicates?: DuplicateSettings;
   /** Injected in tests to simulate database errors. */
   readonly claim?: typeof claimNextTicket;
 }
@@ -156,6 +165,8 @@ export class WorkerRunner {
         random: this.options.random,
         now: this.options.now,
         signal: this.cancelCalls.signal,
+        embedder: this.options.embedder,
+        duplicates: this.options.duplicates,
       });
       this.teachBreaker(result.provider);
     } catch (err) {

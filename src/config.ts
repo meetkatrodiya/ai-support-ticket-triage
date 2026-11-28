@@ -35,7 +35,10 @@ const ConfigSchema = z.object({
 
   EMBEDDINGS_PROVIDER: z.enum(['fake', 'voyage']).default('fake'),
   VOYAGE_API_KEY: z.string().optional(),
+  VOYAGE_MODEL: z.string().default('voyage-4-lite'),
   DUPLICATE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.9),
+  /** Only tickets created within this many days count as open for duplicate detection. */
+  DUPLICATE_WINDOW_DAYS: z.coerce.number().int().positive().default(7),
 
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
   /** Parallel slots per worker. Each slot claims one ticket only when free (see worker/index.ts). */

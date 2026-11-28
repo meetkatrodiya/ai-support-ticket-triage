@@ -18,6 +18,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import {
   CATEGORIES,
+  EMBEDDING_DIMENSIONS,
   LIMITS,
   LLM_OUTCOMES,
   LLM_PURPOSES,
@@ -25,8 +26,6 @@ import {
   TICKET_STATUSES,
   TRIAGE_SOURCES,
 } from '../domain/enums.ts';
-
-export const EMBEDDING_DIMENSIONS = 1024;
 
 // --- Enum types: the database itself rejects any value outside these lists. ---
 export const ticketStatus = pgEnum('ticket_status', TICKET_STATUSES);

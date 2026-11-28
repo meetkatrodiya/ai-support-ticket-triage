@@ -4,9 +4,11 @@ import type { Db } from '../db/client.ts';
 import { triageResults } from '../db/schema.ts';
 import { LIMITS, type LlmPurpose, type TriageSource } from '../domain/enums.ts';
 import { truncate } from '../domain/text.ts';
+import type { Embedder } from '../embeddings/types.ts';
 import { PROMPT_VERSION } from '../llm/prompt.ts';
 import { parseReplyOutput, parseTriageOutput } from '../llm/schema.ts';
 import type { LlmCallResult, LlmProvider, TriageOutput } from '../llm/types.ts';
+import { findMostSimilarOpenTicket } from '../repo/duplicates.ts';
 import { recordLlmCall } from '../repo/llmCalls.ts';
 import {
   cacheTriage,
@@ -36,6 +38,23 @@ export interface ProcessDeps {
   readonly now: () => number;
   /** Aborts in-flight provider calls when the worker shuts down. */
   readonly signal?: AbortSignal | undefined;
+  /** Duplicate detection runs only when an embedder is given. */
+  readonly embedder?: Embedder | undefined;
+  readonly duplicates?: DuplicateSettings | undefined;
+}
+
+export interface DuplicateSettings {
+  /** Cosine similarity at or above which two tickets count as duplicates. */
+  readonly threshold: number;
+  readonly windowDays: number;
+}
+
+/** Written with the result. Empty when detection was skipped or the embedding failed. */
+interface DuplicateFields {
+  readonly embedding?: number[];
+  readonly embeddingModel?: string;
+  readonly duplicateOfTicketId?: string;
+  readonly duplicateSimilarity?: number;
 }
 
 export type ProcessOutcome =
@@ -70,7 +89,8 @@ interface Run {
 
 /**
  * Everything that happens to one claimed ticket:
- * cache lookup -> triage (with immediate retries on bad output) -> suggested reply -> commit.
+ * cache lookup -> triage (with immediate retries on bad output) -> suggested reply
+ * -> duplicate check -> commit. The reply and the duplicate check are best effort.
  * Every write is fenced by the claim's lock token, so a worker whose lease expired can't overwrite
  * the worker that took over. Retries are written to the database (status + next_attempt_at); the
  * worker never sleeps, so a retry survives restarts and can be picked up by any worker.
@@ -93,14 +113,21 @@ export async function processTicket(claim: Claim, deps: ProcessDeps): Promise<Pr
   const cached = await findCachedTriage(deps.db, run.cacheKey);
   if (cached) {
     run.log.info('triage.cache_hit');
-    return { outcome: await commitTriaged(run, cached, 'cache'), provider: 'no_call' };
+    const duplicate = await detectDuplicate(run);
+    return { outcome: await commitTriaged(run, cached, 'cache', duplicate), provider: 'no_call' };
   }
 
   const triage = await triageWithRetries(run);
   switch (triage.kind) {
     case 'valid': {
       const suggestedReply = await suggestReply(run, triage.value);
-      const outcome = await commitTriaged(run, { triage: triage.value, suggestedReply }, 'llm');
+      const duplicate = await detectDuplicate(run);
+      const outcome = await commitTriaged(
+        run,
+        { triage: triage.value, suggestedReply },
+        'llm',
+        duplicate,
+      );
       return { outcome, provider: 'success' };
     }
     case 'invalid':
@@ -193,6 +220,7 @@ async function commitTriaged(
   run: Run,
   value: CachedTriage,
   source: TriageSource,
+  duplicate: DuplicateFields,
 ): Promise<ProcessOutcome> {
   const { deps, claim } = run;
   const committed = await deps.db.transaction(async (tx) => {
@@ -201,9 +229,12 @@ async function commitTriaged(
       lockToken: run.lockToken,
       from: ['processing'],
       to: 'triaged',
-      set: { ...RELEASE_LEASE, lastError: null },
+      set: { ...RELEASE_LEASE, lastError: null, ...duplicate },
       actor: deps.workerId,
       reason: source,
+      detail: duplicate.duplicateOfTicketId
+        ? { duplicateOf: duplicate.duplicateOfTicketId, similarity: duplicate.duplicateSimilarity }
+        : undefined,
     });
     if (!updated) return false;
 
@@ -222,6 +253,56 @@ async function commitTriaged(
   if (!committed) return fencedOut(run);
   run.log.info({ source, ...value.triage }, 'ticket.triaged');
   return { kind: 'triaged', source };
+}
+
+/**
+ * Best effort: embeds the ticket and looks for a very similar open ticket from the same customer.
+ * Any failure (or too little lease left) just skips it; triage is never blocked. The embedding is
+ * stored even without a match, so later tickets can be compared against this one.
+ */
+async function detectDuplicate(run: Run): Promise<DuplicateFields> {
+  const { embedder, duplicates } = run.deps;
+  if (!embedder || !duplicates) return {};
+  if (!hasLeaseTimeForCall(run)) {
+    run.log.warn('duplicate_check.skipped_lease_budget');
+    return {};
+  }
+
+  const { ticket } = run.claim;
+  const result = await embedder.embed(`${ticket.subject}\n\n${ticket.body}`, callSignal(run));
+  await recordLlmCall(run.deps.db, {
+    ticketId: ticket.id,
+    purpose: 'embedding',
+    model: embedder.model,
+    usage: result.kind === 'ok' ? { inputTokens: result.tokens, outputTokens: null } : null,
+    latencyMs: result.latencyMs,
+    outcome: result.kind === 'ok' ? 'ok' : result.outcome,
+    error: result.kind === 'failed' ? result.error : undefined,
+  });
+  if (result.kind === 'failed') {
+    run.log.warn({ outcome: result.outcome }, 'duplicate_check.embedding_failed');
+    return {};
+  }
+
+  const fields = { embedding: result.vector, embeddingModel: embedder.model };
+  const nearest = await findMostSimilarOpenTicket(run.deps.db, {
+    ticketId: ticket.id,
+    customerEmail: ticket.customerEmail,
+    vector: result.vector,
+    embeddingModel: embedder.model,
+    windowDays: duplicates.windowDays,
+  });
+  if (!nearest || nearest.similarity < duplicates.threshold) return fields;
+
+  run.log.info(
+    { duplicateOf: nearest.ticketId, similarity: nearest.similarity },
+    'ticket.duplicate_detected',
+  );
+  return {
+    ...fields,
+    duplicateOfTicketId: nearest.ticketId,
+    duplicateSimilarity: nearest.similarity,
+  };
 }
 
 async function markNeedsReview(run: Run, issues: readonly string[]): Promise<ProcessOutcome> {
@@ -332,15 +413,19 @@ function hasLeaseTimeForCall(run: Run): boolean {
 }
 
 /** Enforces our own timeout, and turns an unexpected exception into a transient failure. */
+/** Our per-call timeout, combined with the worker's shutdown signal. */
+function callSignal(run: Run): AbortSignal {
+  const timeout = AbortSignal.timeout(run.deps.settings.llmTimeoutMs);
+  return run.deps.signal ? AbortSignal.any([timeout, run.deps.signal]) : timeout;
+}
+
 async function callSafely(
   run: Run,
   call: (signal: AbortSignal) => Promise<LlmCallResult>,
 ): Promise<LlmCallResult> {
   const startedAt = performance.now();
   try {
-    const timeout = AbortSignal.timeout(run.deps.settings.llmTimeoutMs);
-    const signal = run.deps.signal ? AbortSignal.any([timeout, run.deps.signal]) : timeout;
-    return await call(signal);
+    return await call(callSignal(run));
   } catch (err) {
     const isTimeout =
       err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');

@@ -1,5 +1,6 @@
 import { config } from '../config.ts';
 import { db, pool } from '../db/client.ts';
+import { createEmbedder } from '../embeddings/index.ts';
 import { createLlmProvider } from '../llm/index.ts';
 import { createLogger, INSTANCE_ID } from '../logger.ts';
 import { installCrashHandlers, onShutdownSignal } from '../process.ts';
@@ -12,6 +13,11 @@ installCrashHandlers(logger);
 const runner = new WorkerRunner({
   db,
   provider: createLlmProvider(config),
+  embedder: createEmbedder(config),
+  duplicates: {
+    threshold: config.DUPLICATE_SIMILARITY_THRESHOLD,
+    windowDays: config.DUPLICATE_WINDOW_DAYS,
+  },
   workerId: `worker:${INSTANCE_ID}`,
   log: logger,
   breaker: new CircuitBreaker({
