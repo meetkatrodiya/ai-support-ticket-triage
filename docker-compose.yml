@@ -1,3 +1,24 @@
+# One command: `docker compose up --build`
+# db (healthy) -> migrate (runs once) -> api + 2 workers.
+# Every setting has a default, so this runs with the fake LLM provider and no API key.
+# To use Claude: LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=sk-ant-... docker compose up --build
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgres://triage:triage@db:5432/triage
+  API_KEY: ${API_KEY:-dev-secret-key}
+  REQUIRE_API_KEY_FOR_SUBMIT: ${REQUIRE_API_KEY_FOR_SUBMIT:-false}
+  SUBMIT_RATE_LIMIT_PER_MINUTE: ${SUBMIT_RATE_LIMIT_PER_MINUTE:-30}
+  LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+  FAKE_MODE: ${FAKE_MODE:-none}
+  FAKE_FAIL_RATE: ${FAKE_FAIL_RATE:-0.3}
+  FAKE_LATENCY_MS: ${FAKE_LATENCY_MS:-300}
+  EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-fake}
+  VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -14,6 +35,44 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  migrate:
+    build: .
+    command: ['node', 'dist/db/migrate.js']
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    build: .
+    command: ['node', 'dist/api/server.js']
+    environment: *app-env
+    ports:
+      - '3000:3000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:3000/health || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ['node', 'dist/worker/index.js']
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      replicas: 2
+    # Longer than SHUTDOWN_TIMEOUT_MS (30s), so a graceful shutdown is never cut short by SIGKILL.
+    stop_grace_period: 35s
+    restart: unless-stopped
 
 volumes:
   pgdata:

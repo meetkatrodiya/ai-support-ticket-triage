@@ -27,7 +27,8 @@ const CATEGORY_KEYWORDS: readonly (readonly [Category, readonly string[]])[] = [
 ];
 
 const PRIORITY_KEYWORDS: readonly (readonly [Priority, readonly string[]])[] = [
-  ['urgent', ['outage', 'down', 'urgent', 'asap', 'nobody can', 'data loss', 'security breach']],
+  // Impact words only: demands like "urgent" or "asap" don't raise priority (same rule as the prompt).
+  ['urgent', ['outage', 'down', 'nobody can', 'data loss', 'security breach']],
   ['high', ['charged twice', 'error', 'crash', 'broken', 'cannot', "can't", 'locked out']],
   ['low', ['how do i', 'question', 'suggestion', 'love', 'feature', 'wish']],
 ];
