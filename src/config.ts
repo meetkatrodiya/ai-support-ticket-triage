@@ -37,12 +37,16 @@ const ConfigSchema = z.object({
   DUPLICATE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.9),
 
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
-  WORKER_BATCH_SIZE: z.coerce.number().int().positive().default(5),
+  /** Parallel slots per worker. Each slot claims one ticket only when free (see worker/index.ts). */
+  WORKER_CONCURRENCY: z.coerce.number().int().positive().default(3),
   LEASE_SECONDS: z.coerce.number().int().positive().default(120),
-  MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  MAX_ATTEMPTS: z.coerce.number().int().positive().default(8),
   MAX_VALIDATION_RETRIES: z.coerce.number().int().min(0).default(2),
-  BACKOFF_BASE_MS: z.coerce.number().int().positive().default(5_000),
+  BACKOFF_BASE_MS: z.coerce.number().int().positive().default(10_000),
   BACKOFF_CAP_MS: z.coerce.number().int().positive().default(600_000),
+  BREAKER_FAILURE_THRESHOLD: z.coerce.number().int().positive().default(5),
+  BREAKER_COOLDOWN_MS: z.coerce.number().int().positive().default(30_000),
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
