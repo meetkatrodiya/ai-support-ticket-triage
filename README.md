@@ -96,7 +96,7 @@ what is being tested).
 E2E_REAL_PROVIDERS=1 ./scripts/e2e/run.sh    # also the real Anthropic/Voyage error paths (internet)
 ```
 
-168 checks (174 with real providers) run against the real Docker stack over HTTP, with direct
+168 checks (175 with real providers) run against the real Docker stack over HTTP, with direct
 database checks. They wipe the tickets in the local compose database and always use the fake
 providers, whatever `.env` says.
 
