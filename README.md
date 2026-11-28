@@ -437,7 +437,7 @@ queued ticket.
 ### What I'd change for a million tickets a day
 
 A million a day is ~12 a second on average, with peaks several times higher; ~$300 a day in model
-cost (about two thirds of it the suggested reply, which is the first candidate for batching).
+cost (about half of it the suggested reply, which is the first candidate for batching).
 
 - **Workers:** autoscale on queue depth (tens of replicas), with a shared, global rate limiter for
   the provider. Ask Anthropic for higher rate limits.
