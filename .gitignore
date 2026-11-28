@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# The assignment brief belongs to the company; keep it local, out of the public repo.
+docs/assignment.pdf
