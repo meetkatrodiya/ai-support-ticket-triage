@@ -41,7 +41,11 @@ const ConfigSchema = z.object({
   EMBEDDINGS_PROVIDER: z.enum(['fake', 'voyage']).default('fake'),
   VOYAGE_API_KEY: z.string().optional(),
   VOYAGE_MODEL: z.string().default('voyage-4-lite'),
-  DUPLICATE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.9),
+  /**
+   * Calibrated on real Voyage embeddings: reworded duplicates scored 0.885-0.974, different problems
+   * from the same customer 0.64-0.68. 0.8 sits in that gap; re-tune on real tickets.
+   */
+  DUPLICATE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.8),
   /** Only tickets created within this many days count as open for duplicate detection. */
   DUPLICATE_WINDOW_DAYS: z.coerce.number().int().positive().default(7),
 

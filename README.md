@@ -408,8 +408,14 @@ actions with consequences.
 ### Optional extras included
 
 - **Duplicate detection:** after triage, the ticket is embedded and compared with open tickets from
-  the same customer (same embedding model, not failed, within 7 days). At cosine similarity 0.9 or
+  the same customer (same embedding model, not failed, within 7 days). At cosine similarity 0.8 or
   more it is linked (`duplicateOf` on the ticket). Best effort: failures never block triage.
+  The threshold was calibrated on real Voyage embeddings (`voyage-4-lite`) for tickets from one
+  customer: reworded descriptions of the same problem scored 0.885-0.974 ("Charged twice" vs
+  "Refund the double charge": 0.885), different problems on the same topic 0.64-0.68 ("Charged
+  twice" vs "October invoice missing": 0.680), unrelated tickets about 0.5. An earlier 0.9 missed
+  two of the three real duplicates. Six pairs show the gap, not a final number: re-tune on real
+  tickets.
 - **Suggested first reply:** a second, best-effort model call stored with the result and cached with
   it.
 - **Usage tracking:** every provider call is logged in `llm_calls` (purpose, model, tokens, latency,
@@ -504,7 +510,9 @@ cost (about half of it the suggested reply, which is the first candidate for bat
   see the cache section.)
 - **The submit rate limiter is per API instance** (in memory).
 - **The fake embedder** is a hashed bag of words with no stemming ("email" and "emails" differ); it
-  is for tests and demos. The 0.9 similarity threshold should be tuned on real tickets with Voyage.
+  is for tests and demos.
+- **New Voyage accounts are heavily rate limited** until a payment method is added; a rate-limited
+  embedding just skips that ticket's duplicate check (logged in `llm_calls`), and it isn't retried.
 - **Polling** adds up to `WORKER_POLL_INTERVAL_MS` (1 s) of latency before a new ticket is picked up.
 - The Anthropic and Voyage providers are tested against the real SDK types and error classes with
   injected clients, but this repository's test suite never calls the real APIs.
@@ -547,7 +555,7 @@ with a clear message on a bad value. See `.env.example` for the full list. The i
 | `MAX_ATTEMPTS` / `MAX_VALIDATION_RETRIES`                  | `8` / `2`                   | Provider-failure budget / bad-output retries per claim             |
 | `BACKOFF_BASE_MS` / `BACKOFF_CAP_MS`                       | `10000` / `600000`          | Backoff base and cap                                               |
 | `BREAKER_FAILURE_THRESHOLD` / `BREAKER_COOLDOWN_MS`        | `5` / `30000`               | Circuit breaker                                                    |
-| `DUPLICATE_SIMILARITY_THRESHOLD` / `DUPLICATE_WINDOW_DAYS` | `0.9` / `7`                 | Duplicate detection                                                |
+| `DUPLICATE_SIMILARITY_THRESHOLD` / `DUPLICATE_WINDOW_DAYS` | `0.8` / `7`                 | Duplicate detection                                                |
 | `FAKE_MODE`                                                | `none`                      | `timeout`, `rate_limit`, `malformed`, `outage`, `flaky`            |
 
 ### Logging
