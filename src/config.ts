@@ -1,0 +1,73 @@
+import { z } from 'zod';
+
+// Load .env from the working directory if present (Node >= 20.12). Real environment variables win.
+if (process.env.NODE_ENV !== 'test') {
+  try {
+    process.loadEnvFile();
+  } catch {
+    // No .env file: rely on the real environment.
+  }
+}
+
+const bool = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((v) => v === 'true');
+
+const ConfigSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: z.string().url(),
+
+  PORT: z.coerce.number().int().positive().default(3000),
+  API_KEY: z.string().min(8).optional(),
+  REQUIRE_API_KEY_FOR_SUBMIT: bool,
+  SUBMIT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(30),
+
+  LLM_PROVIDER: z.enum(['fake', 'anthropic']).default('fake'),
+  ANTHROPIC_API_KEY: z.string().optional(),
+  ANTHROPIC_MODEL: z.string().default('claude-haiku-5-5'),
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
+  FAKE_MODE: z
+    .enum(['none', 'timeout', 'rate_limit', 'malformed', 'outage', 'flaky'])
+    .default('none'),
+  FAKE_FAIL_RATE: z.coerce.number().min(0).max(1).default(0.3),
+
+  EMBEDDINGS_PROVIDER: z.enum(['fake', 'voyage']).default('fake'),
+  VOYAGE_API_KEY: z.string().optional(),
+  DUPLICATE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.9),
+
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
+  WORKER_BATCH_SIZE: z.coerce.number().int().positive().default(5),
+  LEASE_SECONDS: z.coerce.number().int().positive().default(120),
+  MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  MAX_VALIDATION_RETRIES: z.coerce.number().int().min(0).default(2),
+  BACKOFF_BASE_MS: z.coerce.number().int().positive().default(5_000),
+  BACKOFF_CAP_MS: z.coerce.number().int().positive().default(600_000),
+
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+});
+
+export type Config = z.infer<typeof ConfigSchema>;
+
+function loadConfig(): Config {
+  const parsed = ConfigSchema.safeParse(process.env);
+  if (!parsed.success) {
+    // Fail fast at startup with a readable message instead of failing later at runtime.
+    const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
+    throw new Error(`Invalid configuration:\n${issues}`);
+  }
+  const cfg = parsed.data;
+  if (cfg.LLM_PROVIDER === 'anthropic' && !cfg.ANTHROPIC_API_KEY) {
+    throw new Error(
+      'Invalid configuration:\n  ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic',
+    );
+  }
+  if (cfg.EMBEDDINGS_PROVIDER === 'voyage' && !cfg.VOYAGE_API_KEY) {
+    throw new Error(
+      'Invalid configuration:\n  VOYAGE_API_KEY is required when EMBEDDINGS_PROVIDER=voyage',
+    );
+  }
+  return cfg;
+}
+
+export const config: Config = loadConfig();
