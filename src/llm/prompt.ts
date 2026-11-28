@@ -78,7 +78,7 @@ export interface PromptParts {
   readonly triageTool: unknown;
   readonly replyTool: unknown;
   readonly params: {
-    readonly temperature: number;
+    readonly effort: 'low' | 'medium' | 'high';
     readonly triageMaxTokens: number;
     readonly replyMaxTokens: number;
   };
@@ -89,7 +89,9 @@ export const promptParts = {
   replySystem: REPLY_SYSTEM,
   triageTool: TRIAGE_TOOL,
   replyTool: REPLY_TOOL,
-  params: { temperature: 0, triageMaxTokens: 400, replyMaxTokens: 600 },
+  // No temperature: Claude Haiku 5.5 rejects non-default sampling values. Determinism comes from the
+  // strict, enum-valued tool instead. max_tokens leaves room in case the model thinks first.
+  params: { effort: 'low', triageMaxTokens: 1024, replyMaxTokens: 1024 },
 } as const satisfies PromptParts;
 
 /**

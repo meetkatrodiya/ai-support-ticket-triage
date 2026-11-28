@@ -50,7 +50,10 @@ describe('prompt version', () => {
     const edited = { ...promptParts, triageSystem: `${promptParts.triageSystem} ` };
     expect(computePromptVersion(edited)).not.toBe(PROMPT_VERSION);
 
-    const newParams = { ...promptParts, params: { ...promptParts.params, temperature: 0.5 } };
+    const newParams = {
+      ...promptParts,
+      params: { ...promptParts.params, effort: 'high' as const },
+    };
     expect(computePromptVersion(newParams)).not.toBe(PROMPT_VERSION);
   });
 });

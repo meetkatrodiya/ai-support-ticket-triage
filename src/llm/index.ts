@@ -1,4 +1,5 @@
 import type { Config } from '../config.ts';
+import { AnthropicProvider } from './providers/anthropic.ts';
 import { FakeProvider } from './providers/fake.ts';
 import type { LlmProvider } from './types.ts';
 
@@ -12,7 +13,10 @@ export function createLlmProvider(config: Config): LlmProvider {
         latencyMs: config.FAKE_LATENCY_MS,
       });
     case 'anthropic':
-      // Implemented in the next step (Claude Haiku provider).
-      throw new Error('LLM_PROVIDER=anthropic is not implemented yet');
+      return new AnthropicProvider({
+        model: config.ANTHROPIC_MODEL,
+        apiKey: config.ANTHROPIC_API_KEY,
+        timeoutMs: config.LLM_TIMEOUT_MS,
+      });
   }
 }
