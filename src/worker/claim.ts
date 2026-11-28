@@ -1,4 +1,4 @@
-import { and, asc, eq, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, lt, lte, not, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { tickets, type Ticket } from '../db/schema.ts';
 import { recordEvent } from '../repo/ticketEvents.ts';
@@ -23,30 +23,57 @@ export interface Claim {
   readonly reclaimed: boolean;
 }
 
+/** Another ticket with the same text is being processed right now, under a valid lease. */
+function inFlightTwin(id: SQL | string, contentHash: SQL | string): SQL {
+  return sql`exists (
+    select 1 from ${tickets} as twin
+    where twin.content_hash = ${contentHash}
+      and twin.status = 'processing'
+      and twin.locked_until > now()
+      and twin.id <> ${id}
+  )`;
+}
+
 /**
  * Claims the ticket that has been due the longest: a queued ticket whose retry time has come, or a
  * processing ticket whose lease expired. FOR UPDATE SKIP LOCKED means concurrent workers lock
  * different rows and never wait for or collide with each other. The claim takes a fresh lock token
  * (the fencing token checked on every later write), counts the attempt and records the event, all in
  * one transaction.
+ *
+ * Identical text is processed one at a time: a ticket whose twin is in flight waits, so when it runs
+ * the twin's result is in the cache and nobody pays for the same work twice. Claims that start at the
+ * same instant can't see each other's uncommitted work, so the claim also takes a transaction-scoped
+ * advisory lock on the content hash (held for milliseconds, never during an LLM call) and re-checks
+ * with a fresh statement, which sees any twin claimed meanwhile.
  */
 export async function claimNextTicket(db: Db, options: ClaimOptions): Promise<Claim | null> {
   const startedAt = Date.now();
 
   return db.transaction(async (tx) => {
     const [due] = await tx
-      .select({ id: tickets.id, status: tickets.status })
+      .select({ id: tickets.id, status: tickets.status, contentHash: tickets.contentHash })
       .from(tickets)
       .where(
-        or(
-          and(eq(tickets.status, 'queued'), lte(tickets.nextAttemptAt, sql`now()`)),
-          and(eq(tickets.status, 'processing'), lt(tickets.lockedUntil, sql`now()`)),
+        and(
+          or(
+            and(eq(tickets.status, 'queued'), lte(tickets.nextAttemptAt, sql`now()`)),
+            and(eq(tickets.status, 'processing'), lt(tickets.lockedUntil, sql`now()`)),
+          ),
+          not(inFlightTwin(sql`${tickets.id}`, sql`${tickets.contentHash}`)),
         ),
       )
       .orderBy(asc(tickets.nextAttemptAt))
       .limit(1)
       .for('update', { skipLocked: true });
     if (!due) return null;
+
+    // Serialise claims of identical text, then look again with a fresh snapshot.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${due.contentHash}, 0))`);
+    const twinCheck = await tx.execute<{ busy: boolean }>(
+      sql`select ${inFlightTwin(due.id, due.contentHash)} as busy`,
+    );
+    if (twinCheck.rows[0]?.busy) return null;
 
     const [ticket] = await tx
       .update(tickets)

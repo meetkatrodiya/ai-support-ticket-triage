@@ -1,0 +1,1 @@
+CREATE INDEX "tickets_inflight_content_idx" ON "tickets" USING btree ("content_hash") WHERE "tickets"."status" = 'processing';

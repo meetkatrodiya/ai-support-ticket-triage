@@ -95,6 +95,10 @@ export const tickets = pgTable(
     index('tickets_claim_expired_idx')
       .on(t.lockedUntil)
       .where(sql`${t.status} = 'processing'`),
+    // In-flight check while claiming: is a ticket with the same text being processed right now?
+    index('tickets_inflight_content_idx')
+      .on(t.contentHash)
+      .where(sql`${t.status} = 'processing'`),
     // Listing with keyset pagination.
     index('tickets_created_idx').on(t.createdAt.desc(), t.id.desc()),
     index('tickets_status_created_idx').on(t.status, t.createdAt.desc(), t.id.desc()),

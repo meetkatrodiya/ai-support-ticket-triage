@@ -114,6 +114,56 @@ describe('claimNextTicket', () => {
     expect((await claimNextTicket(db, opts))?.ticket.id).toBe(later);
   });
 
+  it('holds back a ticket whose identical text another worker is processing (so it can hit the cache)', async () => {
+    const first = await newTicket('Charged twice');
+    const twin = await newTicket('Charged twice'); // same subject and body: same content hash
+    const other = await newTicket('Something else');
+
+    expect((await claimNextTicket(db, opts))?.ticket.id).toBe(first);
+    // The twin is skipped while `first` is in flight; a different ticket is still claimable.
+    expect((await claimNextTicket(db, opts))?.ticket.id).toBe(other);
+    expect(await claimNextTicket(db, opts)).toBeNull();
+
+    await db
+      .update(tickets)
+      .set({ status: 'triaged', lockToken: null, lockedUntil: null })
+      .where(eq(tickets.id, first));
+    expect((await claimNextTicket(db, opts))?.ticket.id).toBe(twin);
+  });
+
+  it('does not claim a twin while an identical claim is still uncommitted (same-instant race)', async () => {
+    const first = await newTicket('Site down');
+    await newTicket('Site down');
+    const [row] = await db
+      .select({ contentHash: tickets.contentHash })
+      .from(tickets)
+      .where(eq(tickets.id, first));
+    const contentHash = row!.contentHash;
+
+    // Another worker's claim of `first`, caught mid-transaction: it holds the hash lock and has
+    // marked `first` processing, but hasn't committed, so a plain query can't see it yet.
+    const other = await pool.connect();
+    try {
+      await other.query('begin');
+      await other.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [contentHash]);
+      await other.query(
+        `update tickets set status = 'processing', lock_token = gen_random_uuid(),
+           locked_until = now() + interval '1 minute' where id = $1`,
+        [first],
+      );
+
+      let settled = false;
+      const claim = claimNextTicket(db, opts).finally(() => (settled = true));
+      await new Promise((r) => setTimeout(r, 150));
+      expect(settled).toBe(false); // waiting on the hash lock, not racing ahead
+
+      await other.query('commit');
+      expect(await claim).toBeNull(); // the re-check now sees the twin in flight
+    } finally {
+      other.release();
+    }
+  });
+
   it('never hands the same ticket to two concurrent claimers', async () => {
     const ids = new Set<string>();
     for (let i = 0; i < 30; i++) ids.add(await newTicket(`t${i}`));
