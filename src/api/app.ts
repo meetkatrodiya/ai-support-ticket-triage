@@ -6,6 +6,7 @@ import { createLogger } from '../logger.ts';
 import { healthRouter } from './health.ts';
 import { errorHandler } from './middleware/errorHandler.ts';
 import { notFound } from './middleware/notFound.ts';
+import { submitRateLimiter } from './middleware/rateLimit.ts';
 import { requestId } from './middleware/requestId.ts';
 import { v1Router } from './v1/index.ts';
 
@@ -13,6 +14,7 @@ export interface AppOptions {
   readonly logger?: Logger;
   readonly apiKey?: string | undefined;
   readonly requireApiKeyForSubmit?: boolean;
+  readonly submitRateLimitPerMinute?: number;
   readonly submitGuards?: readonly RequestHandler[];
 }
 
@@ -54,7 +56,10 @@ export function createApp(options: AppOptions = {}): Express {
     v1Router({
       apiKey,
       requireApiKeyForSubmit: options.requireApiKeyForSubmit ?? config.REQUIRE_API_KEY_FOR_SUBMIT,
-      submitGuards: options.submitGuards ?? [],
+      submitGuards: [
+        submitRateLimiter(options.submitRateLimitPerMinute ?? config.SUBMIT_RATE_LIMIT_PER_MINUTE),
+        ...(options.submitGuards ?? []),
+      ],
     }),
   );
   app.use(notFound);

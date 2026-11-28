@@ -14,6 +14,8 @@ export default defineConfig({
       TEST_DATABASE_URL,
       LOG_LEVEL: 'silent',
       API_KEY: 'test-api-key-123',
+      // High enough that API tests aren't throttled; the rate-limit test sets its own limit.
+      SUBMIT_RATE_LIMIT_PER_MINUTE: '100000',
       LLM_PROVIDER: 'fake',
       EMBEDDINGS_PROVIDER: 'fake',
     },

@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import { requireApiKey } from '../middleware/auth.ts';
 import { ticketRoutes } from './tickets.ts';
+import { usageRoutes } from './usage.ts';
 
 export interface V1Options {
   readonly apiKey: string;
@@ -22,5 +23,6 @@ export function v1Router(options: V1Options): Router {
 
   const router = Router();
   router.use(ticketRoutes({ auth, submitGuards }));
+  router.use(usageRoutes(auth));
   return router;
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CATEGORIES, LIMITS, PRIORITIES, TICKET_STATUSES } from '../../domain/enums.ts';
 import { cursorParam } from '../../domain/cursor.ts';
+import { addDays, isIsoDay, todayUtc } from '../../domain/dates.ts';
 
 /** Request schemas for /v1. Objects are strict: unknown fields are a 400, which catches typos. */
 
@@ -33,5 +34,23 @@ export const listTickets = {
     .refine((q) => q.cursor === undefined || q.cursor.s === q.sort, {
       error: 'Cursor was issued for a different sort order',
       path: ['cursor'],
+    }),
+};
+
+const MAX_USAGE_DAYS = 90;
+const isoDay = z.string().refine(isIsoDay, { error: 'Expected a date as YYYY-MM-DD' });
+
+/** UTC days, both included. Defaults to the last 7 days ending today. */
+export const usageQuery = {
+  query: z
+    .strictObject({ from: isoDay.optional(), to: isoDay.optional() })
+    .transform(({ from, to }) => {
+      const end = to ?? todayUtc();
+      return { from: from ?? addDays(end, -6), to: end };
+    })
+    .refine((q) => q.from <= q.to, { error: '`from` must not be after `to`', path: ['from'] })
+    .refine((q) => addDays(q.from, MAX_USAGE_DAYS - 1) >= q.to, {
+      error: `The range can be at most ${MAX_USAGE_DAYS} days`,
+      path: ['to'],
     }),
 };
