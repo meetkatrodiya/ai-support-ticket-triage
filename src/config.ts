@@ -31,6 +31,7 @@ const ConfigSchema = z.object({
     .enum(['none', 'timeout', 'rate_limit', 'malformed', 'outage', 'flaky'])
     .default('none'),
   FAKE_FAIL_RATE: z.coerce.number().min(0).max(1).default(0.3),
+  FAKE_LATENCY_MS: z.coerce.number().int().min(0).default(300),
 
   EMBEDDINGS_PROVIDER: z.enum(['fake', 'voyage']).default('fake'),
   VOYAGE_API_KEY: z.string().optional(),
