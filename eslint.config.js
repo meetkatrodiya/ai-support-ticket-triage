@@ -25,9 +25,17 @@ export default tseslint.config(
     },
   },
   {
-    // Tests: allow non-null assertions on values the test itself just created.
+    // Tests: supertest types response bodies as `any` by design, and assertions check their shape at
+    // runtime, so the no-unsafe-* rules only add noise here. Non-null assertions are allowed on values
+    // the test itself just created. Production code keeps every rule.
     files: ['tests/**/*.ts'],
-    rules: { '@typescript-eslint/no-non-null-assertion': 'off' },
+    rules: {
+      '@typescript-eslint/no-non-null-assertion': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+    },
   },
   {
     files: ['**/*.js'],
