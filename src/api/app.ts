@@ -15,6 +15,7 @@ export interface AppOptions {
   readonly apiKey?: string | undefined;
   readonly requireApiKeyForSubmit?: boolean;
   readonly submitRateLimitPerMinute?: number;
+  readonly trustProxyHops?: number;
   readonly submitGuards?: readonly RequestHandler[];
 }
 
@@ -29,6 +30,10 @@ export function createApp(options: AppOptions = {}): Express {
 
   const app = express();
   app.disable('x-powered-by');
+  // Behind N proxies, take the client IP from X-Forwarded-For (rate limiting keys on it). Trusting the
+  // header without proxies would let any client pick its own IP, so this is off unless configured.
+  const trustProxyHops = options.trustProxyHops ?? config.TRUST_PROXY_HOPS;
+  if (trustProxyHops > 0) app.set('trust proxy', trustProxyHops);
 
   app.use(requestId);
   app.use(

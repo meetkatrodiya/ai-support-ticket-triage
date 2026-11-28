@@ -48,6 +48,29 @@ describe('createLogger redaction', () => {
     expect(output()).toContain('j***@example.com');
   });
 
+  it('never writes query parameters or row values from database errors', () => {
+    const { log, output } = captureLogger();
+    // The shape Drizzle and pg produce when an insert fails.
+    const pgError = Object.assign(new Error('duplicate key value violates unique constraint'), {
+      code: '23505',
+      detail: 'Key (customer_email, idempotency_key)=(jane.doe@example.com, k-1) already exists.',
+    });
+    const queryError = Object.assign(
+      new Error(
+        'Failed query: insert into "tickets" ("subject", "body", "customer_email") values ($1, $2, $3)\nparams: Charged twice,card 4242 4242,jane.doe@example.com',
+      ),
+      { params: ['Charged twice', 'card 4242 4242', 'jane.doe@example.com'], cause: pgError },
+    );
+
+    log.error({ err: queryError }, 'request.failed');
+
+    const text = output();
+    expect(text).not.toContain('jane.doe@example.com');
+    expect(text).not.toContain('4242');
+    expect(text).toContain('insert into'); // the query shape is still there for debugging
+    expect(text).toContain('23505'); // and so is the error code
+  });
+
   it('includes the service name on every line', () => {
     const { log, output } = captureLogger();
     log.info('hello');

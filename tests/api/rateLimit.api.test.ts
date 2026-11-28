@@ -22,6 +22,16 @@ describe('submission rate limit', () => {
     expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
   });
 
+  it('behind a trusted proxy, limits each client separately instead of the proxy as a whole', async () => {
+    const app = createApp({ submitRateLimitPerMinute: 1, trustProxyHops: 1 });
+    const from = (ip: string) =>
+      request(app).post('/v1/tickets').set('X-Forwarded-For', ip).send(ticket);
+
+    expect((await from('203.0.113.1')).status).toBe(202);
+    expect((await from('203.0.113.1')).status).toBe(429);
+    expect((await from('203.0.113.2')).status).toBe(202);
+  });
+
   it('does not limit read endpoints', async () => {
     const app = createApp({ submitRateLimitPerMinute: 1 });
     for (let i = 0; i < 3; i++) {

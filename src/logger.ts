@@ -31,6 +31,37 @@ const REDACT_PATHS = [
   '*.customerEmail',
 ];
 
+/**
+ * Database errors carry row values: Drizzle puts the bound parameters in the message, the stack and a
+ * `params` field ("Failed query: insert ... params: subject,body,jane@example.com"), and Postgres puts
+ * values in `detail` ("Key (customer_email)=(jane@example.com) already exists"). Path-based redaction
+ * can't reach text inside a message, so errors are scrubbed here: the query shape, error code and
+ * stack stay for debugging; the values don't. Applied down the `cause` chain.
+ */
+const VALUE_FIELDS = new Set(['params', 'detail', 'parameters']);
+
+function scrubText(text: string): string {
+  // "params: ..." runs until the first stack frame, or to the end of the message.
+  return text.replace(/\nparams: [\s\S]*?(?=\n {4}at |$)/, '\nparams: [REDACTED]');
+}
+
+function scrubError(value: unknown, depth = 0): unknown {
+  if (typeof value !== 'object' || value === null || depth > 5) return value;
+  const scrubbed: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value)) {
+    if (VALUE_FIELDS.has(key)) scrubbed[key] = REDACTED;
+    else if ((key === 'message' || key === 'stack') && typeof field === 'string') {
+      scrubbed[key] = scrubText(field);
+    } else if (key === 'cause') scrubbed[key] = scrubError(field, depth + 1);
+    else scrubbed[key] = field;
+  }
+  return scrubbed;
+}
+
+function serializeError(err: unknown): unknown {
+  return scrubError(err instanceof Error ? pino.stdSerializers.errWithCause(err) : err);
+}
+
 export interface LoggerOptions {
   readonly service: 'api' | 'worker' | 'migrate';
   readonly level: string;
@@ -50,6 +81,7 @@ export function createLogger(options: LoggerOptions): Logger {
         instance: INSTANCE_ID,
       },
       timestamp: pino.stdTimeFunctions.isoTime,
+      serializers: { err: serializeError },
       formatters: { level: (label) => ({ level: label }) },
       redact: {
         paths: REDACT_PATHS,

@@ -22,6 +22,11 @@ const ConfigSchema = z.object({
   API_KEY: z.string().min(8).optional(),
   REQUIRE_API_KEY_FOR_SUBMIT: bool,
   SUBMIT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(30),
+  /**
+   * Number of reverse proxies / load balancers in front of the API. Needed so the rate limiter keys on
+   * the real client IP (from X-Forwarded-For) instead of the proxy's. 0 = trust none (direct traffic).
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
 
   LLM_PROVIDER: z.enum(['fake', 'anthropic']).default('fake'),
   ANTHROPIC_API_KEY: z.string().optional(),
