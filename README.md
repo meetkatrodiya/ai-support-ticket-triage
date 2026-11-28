@@ -85,7 +85,7 @@ docker compose up -d db      # tests use a separate triage_test database, create
 npm test
 ```
 
-169 tests. They need no API key: providers are the fake ones or injected test doubles, and
+171 tests. They need no API key: providers are the fake ones or injected test doubles, and
 PostgreSQL is real (never mocked, because `SKIP LOCKED`, constraints and transactions are exactly
 what is being tested).
 
@@ -367,6 +367,26 @@ text, never rendered as HTML. At larger scale: flag injection-like phrases for r
 check before anything is marked urgent for unknown customers, and keep a human in the loop for
 actions with consequences.
 
+### Security
+
+- **Queries** are all parameterised (Drizzle); the few raw SQL fragments use template parameters.
+- **API key** compared in constant time; the service refuses to start without one. Read, list,
+  requeue and usage endpoints always require it.
+- **Input** is bounded: 64 KB bodies, strict schemas that reject unknown fields, `limit` at most 100,
+  usage ranges at most 90 days, and a per-IP rate limit on submission. Set `TRUST_PROXY_HOPS` to the
+  number of proxies in front of the API, otherwise every client behind a load balancer shares the
+  proxy's IP and therefore one limit. It is off by default so clients can't choose their own IP.
+- **Errors** never reveal internals: unknown errors return a generic 500; details go to the logs.
+- **Logs** never contain ticket text, API keys or full emails. Database errors are scrubbed too:
+  Drizzle puts query parameters in the error message and Postgres puts row values in `detail`, so the
+  error serializer redacts both (down the `cause` chain) while keeping the query shape and code.
+- **Container** runs as a non-root user with production dependencies only. `npm audit` reports no
+  known vulnerabilities in production dependencies (four moderate dev-only advisories come from
+  `drizzle-kit`'s bundled `esbuild` dev server, which this project never runs).
+- **Accepted by design:** submission is public, so anyone can file a ticket under any email address;
+  verifying customers belongs to the customer-facing login. `dev-secret-key` in `docker-compose.yml`
+  is a demo default; set `API_KEY` for any real deployment.
+
 ### Optional extras included
 
 - **Duplicate detection:** after triage, the ticket is embedded and compared with open tickets from
@@ -501,6 +521,7 @@ with a clear message on a bad value. See `.env.example` for the full list. The i
 | `ANTHROPIC_MODEL`                                          | `claude-haiku-5-5`          | Model for triage and replies                                       |
 | `EMBEDDINGS_PROVIDER`                                      | `fake`                      | `fake` or `voyage` (needs `VOYAGE_API_KEY`; model `voyage-4-lite`) |
 | `API_KEY`                                                  | `dev-secret-key` in compose | Required for read and support endpoints                            |
+| `TRUST_PROXY_HOPS`                                         | `0`                         | Proxies in front of the API, so rate limiting sees real client IPs |
 | `WORKER_CONCURRENCY`                                       | `3`                         | Slots per worker process                                           |
 | `LEASE_SECONDS`                                            | `120`                       | How long a claim is held                                           |
 | `MAX_ATTEMPTS` / `MAX_VALIDATION_RETRIES`                  | `8` / `2`                   | Provider-failure budget / bad-output retries per claim             |
