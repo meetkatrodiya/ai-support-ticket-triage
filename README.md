@@ -407,21 +407,23 @@ actions with consequences.
 
 ## Scale
 
-Back-of-envelope numbers, from this service's prompt sizes and Haiku 5.5 list prices: a ticket costs
-about 1,100 input and 200 output tokens across triage, reply and embedding, roughly **$0.0002 per
-ticket**, and takes about 2-3 s of model time.
+Numbers measured on a live run with Claude Haiku 5.5 (16 seed tickets, `llm_calls` table): a ticket
+uses about **1,940 input and 280 output tokens** (triage ~1,120 / 110, reply ~820 / 170), which is
+roughly **$0.0003 per ticket** at list prices, and about **4.7 s of model time** (triage 2.2 s, reply
+2.5 s on average). Every triage answer was valid on the first try.
 
 ### What would break first at 10,000 tickets an hour
 
 10,000 an hour is about **3 tickets a second**.
 
-1. **Worker throughput breaks first.** Two workers with 3 slots each, at ~3 s per ticket, handle
-   about 2 tickets a second. The queue grows by ~1 a second: after an hour, roughly 3,000 tickets
-   are waiting and new tickets wait ~25 minutes for triage. Nothing is lost or wrong, it is just late.
+1. **Worker throughput breaks first.** Two workers with 3 slots each, at ~4.7 s per ticket, handle
+   about 1.3 tickets a second. The queue grows by ~1.5 a second: after an hour, roughly 5,000 tickets
+   are waiting and a new ticket waits over an hour for triage. Nothing is lost or wrong, it is just
+   late.
    The fix is cheap: workers are stateless and `SKIP LOCKED` scales horizontally, so add worker
    replicas or slots (`WORKER_CONCURRENCY`).
-2. **Then the provider's rate limits.** 10,000 tickets is ~30,000 calls and ~13 million tokens an
-   hour (500 requests a minute). Depending on the account's tier, that hits 429s. The service stays
+2. **Then the provider's rate limits.** 10,000 tickets is ~20,000 model calls and ~22 million tokens
+   an hour (about 330 requests a minute). Depending on the account's tier, that hits 429s. The service stays
    correct (backoff honouring `Retry-After`, circuit breaker, no lost tickets), but every worker backs
    off on its own, so they keep bumping into the limit together.
 3. **Not the API or the database.** 3 inserts a second and a cheap indexed claim are nothing for
@@ -434,8 +436,8 @@ queued ticket.
 
 ### What I'd change for a million tickets a day
 
-A million a day is ~12 a second on average, with peaks several times higher; ~$200 a day in model
-cost.
+A million a day is ~12 a second on average, with peaks several times higher; ~$300 a day in model
+cost (about two thirds of it the suggested reply, which is the first candidate for batching).
 
 - **Workers:** autoscale on queue depth (tens of replicas), with a shared, global rate limiter for
   the provider. Ask Anthropic for higher rate limits.
