@@ -1,5 +1,6 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import type { Logger } from 'pino';
 import { config } from '../config.ts';
 import * as schema from './schema.ts';
 
@@ -11,6 +12,18 @@ export const pool = new pg.Pool({
 });
 
 export const db = drizzle({ client: pool, schema });
+
+/**
+ * When the database restarts or drops connections, idle pooled clients receive an error and the pool
+ * emits 'error'. Without a listener Node treats that as an uncaught exception and the process
+ * crashes. With one, the pool just discards the broken client and opens a new one on the next query.
+ * Every entrypoint calls this at startup.
+ */
+export function logPoolErrors(log: Logger): void {
+  pool.on('error', (err) => {
+    log.warn({ err }, 'db.idle_client_error');
+  });
+}
 
 export type Db = typeof db;
 /** A transaction handle; repo functions accept either `db` or a transaction. */

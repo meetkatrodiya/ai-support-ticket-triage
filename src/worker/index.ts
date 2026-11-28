@@ -1,5 +1,5 @@
 import { config } from '../config.ts';
-import { db, pool } from '../db/client.ts';
+import { db, logPoolErrors, pool } from '../db/client.ts';
 import { createEmbedder } from '../embeddings/index.ts';
 import { createLlmProvider } from '../llm/index.ts';
 import { createLogger, INSTANCE_ID } from '../logger.ts';
@@ -9,6 +9,7 @@ import { WorkerRunner } from './runner.ts';
 
 const logger = createLogger({ service: 'worker', level: config.LOG_LEVEL });
 installCrashHandlers(logger);
+logPoolErrors(logger);
 
 const runner = new WorkerRunner({
   db,
