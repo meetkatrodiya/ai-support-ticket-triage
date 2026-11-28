@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.ts';
 import { triageCache } from '../db/schema.ts';
 import type { TriageOutput } from '../llm/types.ts';
@@ -42,4 +42,22 @@ export async function cacheTriage(tx: DbOrTx, key: CacheKey, value: CachedTriage
     .insert(triageCache)
     .values({ ...key, ...value.triage, suggestedReply: value.suggestedReply })
     .onConflictDoNothing();
+}
+
+/**
+ * A cached result whose reply call had failed gets the reply filled in once one is generated, so
+ * one failed reply call doesn't leave that ticket text without suggested replies for good.
+ */
+export async function fillCachedReply(tx: DbOrTx, key: CacheKey, reply: string): Promise<void> {
+  await tx
+    .update(triageCache)
+    .set({ suggestedReply: reply })
+    .where(
+      and(
+        eq(triageCache.contentHash, key.contentHash),
+        eq(triageCache.model, key.model),
+        eq(triageCache.promptVersion, key.promptVersion),
+        isNull(triageCache.suggestedReply),
+      ),
+    );
 }

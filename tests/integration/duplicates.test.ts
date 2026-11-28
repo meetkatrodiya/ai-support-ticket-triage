@@ -13,8 +13,12 @@ import { ScriptedProvider, okTriage } from '../helpers/scriptedProvider.ts';
 
 const workerId = 'worker:dup-test' as const;
 
-async function submit(customerEmail: string, body = 'My card was charged twice for order 42.') {
-  const r = await createTicket({ subject: 'Charged twice', body, customerEmail }, {});
+async function submit(
+  customerEmail: string,
+  body = 'My card was charged twice for order 42.',
+  subject = 'Charged twice',
+) {
+  const r = await createTicket({ subject, body, customerEmail }, {});
   if (r.kind !== 'created') throw new Error('setup failed');
   return r.ticket.id;
 }
@@ -100,6 +104,28 @@ describe('duplicate detection', () => {
     await processNext();
 
     expect((await row(fresh)).duplicateOfTicketId).toBeNull();
+  });
+
+  it('still triages the ticket when the embedder throws unexpectedly', async () => {
+    const throwing: Embedder = {
+      model: 'throwing-embed',
+      embed: () => Promise.reject(new Error('socket hang up')),
+    };
+    const id = await submit('jane@example.com');
+    const result = await processNext(throwing);
+
+    expect(result.outcome).toEqual({ kind: 'triaged', source: 'llm' });
+    expect(await row(id)).toMatchObject({ status: 'triaged', duplicateOfTicketId: null });
+  });
+
+  it('does not link tickets whose text gives an empty vector (similarity would be NaN)', async () => {
+    // Only stop words / non-Latin script: the fake embedder has nothing to hash.
+    await submit('jane@example.com', 'मेरा भुगतान दो बार कट गया', 'भुगतान');
+    await processNext();
+    const second = await submit('jane@example.com', 'लॉगिन नहीं हो रहा है', 'लॉगिन');
+    await processNext();
+
+    expect((await row(second)).duplicateOfTicketId).toBeNull();
   });
 
   it('still triages the ticket when embedding fails, and records the failed call', async () => {

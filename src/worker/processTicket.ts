@@ -12,6 +12,7 @@ import { findMostSimilarOpenTicket } from '../repo/duplicates.ts';
 import { recordLlmCall } from '../repo/llmCalls.ts';
 import {
   cacheTriage,
+  fillCachedReply,
   findCachedTriage,
   type CacheKey,
   type CachedTriage,
@@ -110,11 +111,30 @@ export async function processTicket(claim: Claim, deps: ProcessDeps): Promise<Pr
     log: deps.log.child({ ticketId: ticket.id, attempt: ticket.attempts }),
   };
 
+  // attempts counts claims, including reclaims after a crash and releases for lease budget. Past the
+  // budget, stop here: a ticket that keeps crashing its worker must not loop forever.
+  if (ticket.attempts > deps.settings.maxAttempts) {
+    const outcome = await fail(
+      run,
+      'max_attempts',
+      'Attempt budget used up: the ticket was reclaimed or released too many times',
+    );
+    return { outcome, provider: 'no_call' };
+  }
+
   const cached = await findCachedTriage(deps.db, run.cacheKey);
   if (cached) {
     run.log.info('triage.cache_hit');
+    // The cached result may lack a reply if that call failed the first time: try again (best effort).
+    const suggestedReply = cached.suggestedReply ?? (await suggestReply(run, cached.triage));
     const duplicate = await detectDuplicate(run);
-    return { outcome: await commitTriaged(run, cached, 'cache', duplicate), provider: 'no_call' };
+    const outcome = await commitTriaged(
+      run,
+      { triage: cached.triage, suggestedReply },
+      'cache',
+      duplicate,
+    );
+    return { outcome, provider: 'no_call' };
   }
 
   const triage = await triageWithRetries(run);
@@ -247,6 +267,9 @@ async function commitTriaged(
       source,
     });
     if (source === 'llm') await cacheTriage(tx, run.cacheKey, value);
+    else if (value.suggestedReply !== null) {
+      await fillCachedReply(tx, run.cacheKey, value.suggestedReply);
+    }
     return true;
   });
 
@@ -267,7 +290,20 @@ async function detectDuplicate(run: Run): Promise<DuplicateFields> {
     run.log.warn('duplicate_check.skipped_lease_budget');
     return {};
   }
+  try {
+    return await findDuplicate(run, embedder, duplicates);
+  } catch (err) {
+    // Best effort: an unexpected error here must never cost the triage result we already paid for.
+    run.log.warn({ err }, 'duplicate_check.failed');
+    return {};
+  }
+}
 
+async function findDuplicate(
+  run: Run,
+  embedder: Embedder,
+  duplicates: DuplicateSettings,
+): Promise<DuplicateFields> {
   const { ticket } = run.claim;
   const result = await embedder.embed(`${ticket.subject}\n\n${ticket.body}`, callSignal(run));
   await recordLlmCall(run.deps.db, {
@@ -283,6 +319,8 @@ async function detectDuplicate(run: Run): Promise<DuplicateFields> {
     run.log.warn({ outcome: result.outcome }, 'duplicate_check.embedding_failed');
     return {};
   }
+  // A zero vector has no direction: cosine distance to it is NaN, which must never count as a match.
+  if (!result.vector.some((x) => x !== 0)) return {};
 
   const fields = { embedding: result.vector, embeddingModel: embedder.model };
   const nearest = await findMostSimilarOpenTicket(run.deps.db, {
@@ -292,7 +330,11 @@ async function detectDuplicate(run: Run): Promise<DuplicateFields> {
     embeddingModel: embedder.model,
     windowDays: duplicates.windowDays,
   });
-  if (!nearest || nearest.similarity < duplicates.threshold) return fields;
+  const isMatch =
+    nearest !== null &&
+    Number.isFinite(nearest.similarity) &&
+    nearest.similarity >= duplicates.threshold;
+  if (!isMatch) return fields;
 
   run.log.info(
     { duplicateOf: nearest.ticketId, similarity: nearest.similarity },

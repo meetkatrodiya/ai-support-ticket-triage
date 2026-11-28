@@ -1,8 +1,9 @@
 import type { Logger } from 'pino';
 import type { Db } from '../db/client.ts';
+import { sleepUnlessAborted } from '../lib/sleep.ts';
 import type { Embedder } from '../embeddings/types.ts';
 import type { LlmProvider } from '../llm/types.ts';
-import type { BreakerState, CircuitBreaker } from './circuitBreaker.ts';
+import type { BreakerPermit, BreakerState, CircuitBreaker } from './circuitBreaker.ts';
 import { claimNextTicket, releaseClaimForShutdown, type Claim, type WorkerId } from './claim.ts';
 import {
   processTicket,
@@ -88,7 +89,7 @@ export class WorkerRunner {
     const allSlots = Promise.all(this.slots);
     const finished = await Promise.race([
       allSlots.then(() => true),
-      delay(this.options.settings.shutdownTimeoutMs).then(() => false),
+      sleepUnlessAborted(this.options.settings.shutdownTimeoutMs).then(() => false),
     ]);
 
     if (!finished) {
@@ -114,7 +115,8 @@ export class WorkerRunner {
     let consecutiveDbErrors = 0;
 
     while (this.running) {
-      if (!breaker.canClaim()) {
+      const permit = breaker.canClaim();
+      if (!permit) {
         await this.pause(settings.pollIntervalMs);
         continue;
       }
@@ -128,7 +130,7 @@ export class WorkerRunner {
         consecutiveDbErrors = 0;
       } catch (err) {
         // The database is unreachable: don't crash, wait longer each time, and keep trying.
-        breaker.recordNoCall();
+        breaker.recordNoCall(permit);
         consecutiveDbErrors += 1;
         const waitMs = Math.min(
           MAX_DB_ERROR_BACKOFF_MS,
@@ -140,15 +142,15 @@ export class WorkerRunner {
       }
 
       if (!claim) {
-        breaker.recordNoCall();
+        breaker.recordNoCall(permit);
         await this.pause(settings.pollIntervalMs);
         continue;
       }
-      await this.process(claim);
+      await this.process(claim, permit);
     }
   }
 
-  private async process(claim: Claim): Promise<void> {
+  private async process(claim: Claim, permit: BreakerPermit): Promise<void> {
     const { log, breaker } = this.options;
     const ticketId = claim.ticket.id;
     this.inFlight.set(ticketId, claim);
@@ -168,29 +170,29 @@ export class WorkerRunner {
         embedder: this.options.embedder,
         duplicates: this.options.duplicates,
       });
-      this.teachBreaker(result.provider);
+      this.teachBreaker(result.provider, permit);
     } catch (err) {
       // e.g. the database went away mid-ticket. The ticket stays `processing`; when its lease
       // expires, any worker reclaims it. Nothing is lost.
-      breaker.recordNoCall();
+      breaker.recordNoCall(permit);
       log.error({ err, ticketId }, 'worker.process_failed');
     } finally {
       this.inFlight.delete(ticketId);
     }
   }
 
-  private teachBreaker(signal: ProviderSignal): void {
+  private teachBreaker(signal: ProviderSignal, permit: BreakerPermit): void {
     const { breaker, log } = this.options;
     const before = breaker.state;
     switch (signal) {
       case 'success':
-        breaker.recordSuccess();
+        breaker.recordSuccess(permit);
         break;
       case 'failure':
-        breaker.recordFailure();
+        breaker.recordFailure(permit);
         break;
       case 'no_call':
-        breaker.recordNoCall();
+        breaker.recordNoCall(permit);
         break;
     }
     if (breaker.state !== before) {
@@ -200,24 +202,6 @@ export class WorkerRunner {
 
   /** Waits, but returns early when the worker is stopping. */
   private pause(ms: number): Promise<void> {
-    return delay(ms, this.wake.signal);
+    return sleepUnlessAborted(ms, this.wake.signal);
   }
-}
-
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
-  });
 }

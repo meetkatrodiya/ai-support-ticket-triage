@@ -1,4 +1,4 @@
-import { and, asc, eq, lt, lte, not, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, lt, lte, not, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { tickets, type Ticket } from '../db/schema.ts';
 import { recordEvent } from '../repo/ticketEvents.ts';
@@ -48,9 +48,34 @@ function inFlightTwin(id: SQL | string, contentHash: SQL | string): SQL {
  * with a fresh statement, which sees any twin claimed meanwhile.
  */
 export async function claimNextTicket(db: Db, options: ClaimOptions): Promise<Claim | null> {
+  // Losing the race for an identical ticket shouldn't make the slot idle for a poll interval while
+  // other tickets are due: look past that text and try again.
+  const skipHashes: string[] = [];
+  for (let attempt = 0; attempt <= MAX_TWIN_RETRIES; attempt++) {
+    const result = await tryClaim(db, options, skipHashes);
+    if (result.kind === 'claimed') return result.claim;
+    if (result.kind === 'nothing_due') return null;
+    skipHashes.push(result.contentHash);
+  }
+  return null;
+}
+
+const MAX_TWIN_RETRIES = 3;
+
+type ClaimAttempt =
+  | { readonly kind: 'claimed'; readonly claim: Claim }
+  | { readonly kind: 'nothing_due' }
+  /** Another worker claimed identical text a moment ago; this ticket must wait for its result. */
+  | { readonly kind: 'twin_in_flight'; readonly contentHash: string };
+
+async function tryClaim(
+  db: Db,
+  options: ClaimOptions,
+  skipHashes: readonly string[],
+): Promise<ClaimAttempt> {
   const startedAt = Date.now();
 
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx): Promise<ClaimAttempt> => {
     const [due] = await tx
       .select({ id: tickets.id, status: tickets.status, contentHash: tickets.contentHash })
       .from(tickets)
@@ -61,19 +86,20 @@ export async function claimNextTicket(db: Db, options: ClaimOptions): Promise<Cl
             and(eq(tickets.status, 'processing'), lt(tickets.lockedUntil, sql`now()`)),
           ),
           not(inFlightTwin(sql`${tickets.id}`, sql`${tickets.contentHash}`)),
+          skipHashes.length > 0 ? notInArray(tickets.contentHash, [...skipHashes]) : undefined,
         ),
       )
       .orderBy(asc(tickets.nextAttemptAt))
       .limit(1)
       .for('update', { skipLocked: true });
-    if (!due) return null;
+    if (!due) return { kind: 'nothing_due' };
 
     // Serialise claims of identical text, then look again with a fresh snapshot.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${due.contentHash}, 0))`);
     const twinCheck = await tx.execute<{ busy: boolean }>(
       sql`select ${inFlightTwin(due.id, due.contentHash)} as busy`,
     );
-    if (twinCheck.rows[0]?.busy) return null;
+    if (twinCheck.rows[0]?.busy) return { kind: 'twin_in_flight', contentHash: due.contentHash };
 
     const [ticket] = await tx
       .update(tickets)
@@ -86,7 +112,7 @@ export async function claimNextTicket(db: Db, options: ClaimOptions): Promise<Cl
       })
       .where(eq(tickets.id, due.id))
       .returning();
-    if (!ticket) return null;
+    if (!ticket) return { kind: 'nothing_due' };
 
     const reclaimed = due.status === 'processing';
     await recordEvent(tx, {
@@ -98,7 +124,10 @@ export async function claimNextTicket(db: Db, options: ClaimOptions): Promise<Cl
       detail: { attempt: ticket.attempts },
     });
 
-    return { ticket, leaseDeadline: startedAt + options.leaseSeconds * 1000, reclaimed };
+    return {
+      kind: 'claimed',
+      claim: { ticket, leaseDeadline: startedAt + options.leaseSeconds * 1000, reclaimed },
+    };
   });
 }
 

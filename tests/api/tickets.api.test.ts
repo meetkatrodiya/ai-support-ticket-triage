@@ -96,6 +96,14 @@ describe('POST /v1/tickets', () => {
     expect(res.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
   });
 
+  it('rejects an unsupported charset with 415 instead of a 500', async () => {
+    const res = await request(app)
+      .post('/v1/tickets')
+      .set('Content-Type', 'application/json; charset=latin1')
+      .send(JSON.stringify(valid));
+    expect(res.status).toBe(415);
+  });
+
   it('rejects malformed JSON with 400 INVALID_JSON', async () => {
     const res = await request(app)
       .post('/v1/tickets')

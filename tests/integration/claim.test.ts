@@ -164,6 +164,36 @@ describe('claimNextTicket', () => {
     }
   });
 
+  it('after losing a race for an identical ticket, claims the next unrelated ticket instead of idling', async () => {
+    const first = await newTicket('Site down');
+    await newTicket('Site down');
+    const unrelated = await newTicket('Something else');
+    const [row] = await db
+      .select({ contentHash: tickets.contentHash })
+      .from(tickets)
+      .where(eq(tickets.id, first));
+
+    const other = await pool.connect();
+    try {
+      await other.query('begin');
+      await other.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        row!.contentHash,
+      ]);
+      await other.query(
+        `update tickets set status = 'processing', lock_token = gen_random_uuid(),
+           locked_until = now() + interval '1 minute' where id = $1`,
+        [first],
+      );
+      const claim = claimNextTicket(db, opts);
+      await new Promise((r) => setTimeout(r, 100));
+      await other.query('commit');
+
+      expect((await claim)?.ticket.id).toBe(unrelated);
+    } finally {
+      other.release();
+    }
+  });
+
   it('never hands the same ticket to two concurrent claimers', async () => {
     const ids = new Set<string>();
     for (let i = 0; i < 30; i++) ids.add(await newTicket(`t${i}`));

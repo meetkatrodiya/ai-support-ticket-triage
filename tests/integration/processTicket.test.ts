@@ -143,6 +143,34 @@ describe('processTicket: success', () => {
     ]);
   });
 
+  it('generates the missing reply for a cached result that has none, and fills the cache', async () => {
+    const key = {
+      contentHash: contentHash(ticketInput.subject, ticketInput.body),
+      model: 'scripted-v1',
+      promptVersion: PROMPT_VERSION,
+    };
+    await db.insert(triageCache).values({
+      ...key,
+      category: 'billing',
+      priority: 'high',
+      summary: 'Cached summary.',
+      suggestedReply: null, // the reply call failed when this was first triaged
+    });
+    const claim = await claimFresh();
+    const provider = new ScriptedProvider([]);
+
+    const result = await run(claim, provider);
+
+    expect(result.outcome).toEqual({ kind: 'triaged', source: 'cache' });
+    expect(provider.triageCalls).toHaveLength(0);
+    expect(provider.replyCalls).toHaveLength(1);
+    expect((await resultRows(claim.ticket.id))[0]?.suggestedReply).toBe(
+      'Hi, sorry about the double charge.',
+    );
+    const [cached] = await db.select().from(triageCache);
+    expect(cached?.suggestedReply).toBe('Hi, sorry about the double charge.');
+  });
+
   it('ignores a cached result from a different prompt version', async () => {
     await db.insert(triageCache).values({
       contentHash: contentHash(ticketInput.subject, ticketInput.body),
@@ -244,6 +272,21 @@ describe('processTicket: provider failures', () => {
 
     expect(result.outcome).toEqual({ kind: 'failed', reason: 'max_attempts' });
     expect(await ticketRow(claim.ticket.id)).toMatchObject({ status: 'failed', lockToken: null });
+  });
+
+  it('fails a ticket claimed beyond its attempt budget without calling the model again', async () => {
+    // e.g. a ticket that crashed its worker every time and was reclaimed after each lease expiry
+    const claim = await claimFresh();
+    const overBudget: Claim = {
+      ...claim,
+      ticket: { ...claim.ticket, attempts: settings.maxAttempts + 1 },
+    };
+    const provider = new ScriptedProvider([]);
+
+    const result = await run(overBudget, provider);
+
+    expect(result.outcome).toEqual({ kind: 'failed', reason: 'max_attempts' });
+    expect(provider.triageCalls).toHaveLength(0);
   });
 
   it('fails immediately on a permanent error', async () => {

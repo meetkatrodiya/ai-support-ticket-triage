@@ -68,7 +68,18 @@ export class VoyageEmbedder implements Embedder {
     if (response.status >= 500) return failed('provider_error', `voyage: ${response.status}`);
     if (!response.ok) return failed('permanent_error', `voyage: ${response.status}`);
 
-    const parsed = VoyageResponse.safeParse(await response.json());
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (err) {
+      // A non-JSON body, or our timeout firing while the body is still arriving.
+      const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+      return failed(
+        isTimeout ? 'timeout' : 'provider_error',
+        `voyage: unreadable response (${String(err)})`,
+      );
+    }
+    const parsed = VoyageResponse.safeParse(body);
     if (!parsed.success) {
       return failed('permanent_error', 'voyage: unexpected response (wrong vector size?)');
     }

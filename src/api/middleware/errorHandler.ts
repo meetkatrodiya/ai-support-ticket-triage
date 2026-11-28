@@ -7,6 +7,7 @@ import {
   InvalidJsonError,
   PayloadTooLargeError,
   ServiceUnavailableError,
+  UnsupportedMediaTypeError,
   ValidationError,
 } from '../errors.ts';
 import { zodIssuesToDetails } from './validate.ts';
@@ -54,6 +55,18 @@ export function toAppError(err: unknown): AppError {
   // Errors raised by express.json() carry a `type` field.
   if (isRecord(err) && err.type === 'entity.parse.failed') return new InvalidJsonError();
   if (isRecord(err) && err.type === 'entity.too.large') return new PayloadTooLargeError();
+  if (
+    isRecord(err) &&
+    (err.type === 'charset.unsupported' || err.type === 'encoding.unsupported')
+  ) {
+    return new UnsupportedMediaTypeError();
+  }
+  // Any other body-parser error (aborted request, bad length...) is the client's, not a 500.
+  if (isRecord(err) && typeof err.type === 'string' && typeof err.status === 'number') {
+    if (err.status >= 400 && err.status < 500) {
+      return new AppError(err.status, 'BAD_REQUEST', 'The request body could not be read');
+    }
+  }
 
   const code = findErrorCode(err);
   if ((code !== undefined && DB_UNAVAILABLE_CODES.has(code)) || isPoolConnectTimeout(err)) {

@@ -1,4 +1,5 @@
 import type { Category, Priority } from '../../domain/enums.ts';
+import { sleep } from '../../lib/sleep.ts';
 import type {
   CallOptions,
   LlmCallResult,
@@ -136,14 +137,4 @@ export class FakeProvider implements LlmProvider {
     const failures = ['timeout', 'rate_limit', 'outage', 'malformed'] as const;
     return failures[Math.floor(this.random() * failures.length)] ?? 'timeout';
   }
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
-      clearTimeout(timer);
-      reject(new Error('aborted'));
-    });
-  });
 }

@@ -188,8 +188,16 @@ function httpErrorInfo(err: unknown): HttpErrorInfo | null {
   return { status, headers: headers instanceof Headers ? headers : undefined };
 }
 
-/** Status codes where retrying the same request can't help: bad input, auth or configuration. */
-const PERMANENT_STATUSES = new Set([400, 401, 402, 403, 404, 413, 422]);
+/** Problems with this particular request: retrying it can't help, so the ticket fails. */
+const PERMANENT_STATUSES = new Set([400, 413, 422]);
+
+/**
+ * Problems with the account or configuration (revoked key, no permission, billing, misspelt model).
+ * They aren't the ticket's fault and affect every ticket, so they're treated as transient: tickets go
+ * back to the queue, the circuit breaker opens and stops claiming, and nothing is lost while someone
+ * fixes the configuration. Marking each ticket `failed` would need a mass requeue afterwards.
+ */
+const ACCOUNT_STATUSES = new Set([401, 402, 403, 404]);
 
 /**
  * Maps SDK errors to retry decisions, using the SDK's typed classes (most specific first) rather
@@ -222,6 +230,14 @@ export function classifyError(err: unknown, latencyMs: number): LlmCallResult {
   if (http) {
     if (PERMANENT_STATUSES.has(http.status)) {
       return { kind: 'permanent', error: `${http.status}: ${message}`, latencyMs };
+    }
+    if (ACCOUNT_STATUSES.has(http.status)) {
+      return {
+        kind: 'transient',
+        outcome: 'provider_error',
+        error: `${http.status} account or configuration error: ${message}`,
+        latencyMs,
+      };
     }
     // 408, 409, 5xx and 529 (overloaded)
     return {

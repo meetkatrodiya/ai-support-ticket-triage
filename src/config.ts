@@ -75,6 +75,12 @@ function loadConfig(): Config {
       'Invalid configuration:\n  ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic',
     );
   }
+  if (cfg.LEASE_SECONDS * 1000 < cfg.LLM_TIMEOUT_MS + 2_000) {
+    // Otherwise every claim would release its ticket at once without calling the model.
+    throw new Error(
+      'Invalid configuration:\n  LEASE_SECONDS must cover at least one LLM call (LLM_TIMEOUT_MS) plus 2 seconds',
+    );
+  }
   if (cfg.EMBEDDINGS_PROVIDER === 'voyage' && !cfg.VOYAGE_API_KEY) {
     throw new Error(
       'Invalid configuration:\n  VOYAGE_API_KEY is required when EMBEDDINGS_PROVIDER=voyage',

@@ -85,7 +85,7 @@ docker compose up -d db      # tests use a separate triage_test database, create
 npm test
 ```
 
-171 tests. They need no API key: providers are the fake ones or injected test doubles, and
+185 tests. They need no API key: providers are the fake ones or injected test doubles, and
 PostgreSQL is real (never mocked, because `SKIP LOCKED`, constraints and transactions are exactly
 what is being tested).
 
@@ -242,12 +242,13 @@ can still be wrong.
 
 Two separate retry budgets, because bad output and provider failures are different problems:
 
-| What happened                                                              | Kind       | Action                                                                        |
-| -------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------- |
-| Malformed output, bad enum, refusal, cut off at `max_tokens`, no tool call | bad output | Retry now, in the same claim, sending the problems back. Then `needs_review`. |
-| Timeout, network error, 408, 409, 5xx, 529 overloaded                      | transient  | Release with backoff                                                          |
-| 429 rate limited                                                           | transient  | Release with backoff, at least as long as `Retry-After`                       |
-| 400, 401, 402, 403, 404, 413, 422                                          | permanent  | `failed` immediately                                                          |
+| What happened                                                              | Kind             | Action                                                                                                                                              |
+| -------------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Malformed output, bad enum, refusal, cut off at `max_tokens`, no tool call | bad output       | Retry now, in the same claim, sending the problems back. Then `needs_review`.                                                                       |
+| Timeout, network error, 408, 409, 5xx, 529 overloaded                      | transient        | Release with backoff                                                                                                                                |
+| 429 rate limited                                                           | transient        | Release with backoff, at least as long as `Retry-After`                                                                                             |
+| 401, 402, 403, 404 (revoked key, billing, misspelt model)                  | account / config | Treated as transient: tickets wait in the queue and the circuit breaker stops claiming, instead of every ticket failing until someone requeues them |
+| 400, 413, 422 (a problem with this one request)                            | permanent        | `failed` immediately                                                                                                                                |
 
 **Backoff** (`src/worker/backoff.ts`) is exponential with _equal jitter_:
 

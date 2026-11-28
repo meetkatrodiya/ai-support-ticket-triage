@@ -132,12 +132,21 @@ describe('classifyError', () => {
 
   it.each([
     ['bad request', new Anthropic.BadRequestError(400, {}, 'bad', headers())],
+    ['too large', new Anthropic.UnprocessableEntityError(422, {}, 'unprocessable', headers())],
+  ])('%s (a problem with this request): permanent', (_name, err) => {
+    expect(classifyError(err, 1)).toMatchObject({ kind: 'permanent' });
+  });
+
+  it.each([
     ['invalid key', new Anthropic.AuthenticationError(401, {}, 'auth', headers())],
     ['no permission', new Anthropic.PermissionDeniedError(403, {}, 'denied', headers())],
     ['unknown model', new Anthropic.NotFoundError(404, {}, 'model', headers())],
-  ])('%s: permanent', (_name, err) => {
-    expect(classifyError(err, 1)).toMatchObject({ kind: 'permanent' });
-  });
+  ])(
+    '%s (an account or configuration problem): transient, so tickets wait instead of failing',
+    (_name, err) => {
+      expect(classifyError(err, 1)).toMatchObject({ kind: 'transient', outcome: 'provider_error' });
+    },
+  );
 
   it('anything unexpected: transient, so the ticket is retried rather than lost', () => {
     expect(classifyError(new TypeError('boom'), 1)).toMatchObject({ kind: 'transient' });

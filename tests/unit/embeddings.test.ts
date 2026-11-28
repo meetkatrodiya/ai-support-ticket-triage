@@ -108,6 +108,15 @@ describe('VoyageEmbedder', () => {
     expect(await embedder.embed('x')).toMatchObject({ kind: 'failed', outcome: 'permanent_error' });
   });
 
+  it('a body that is not JSON is a failure, never a thrown error', async () => {
+    const embedder = new VoyageEmbedder({
+      apiKey: 'k',
+      model: 'voyage-4-lite',
+      fetchFn: () => Promise.resolve(new Response('<html>gateway error</html>', { status: 200 })),
+    });
+    expect(await embedder.embed('x')).toMatchObject({ kind: 'failed' });
+  });
+
   it('a network error or timeout is transient', async () => {
     const embedder = new VoyageEmbedder({
       apiKey: 'k',
