@@ -79,6 +79,8 @@ The service refuses to start if a provider is selected without its key.
 
 ### Run the tests
 
+Running outside Docker needs **Node.js 24+** (`package.json` engines); Docker needs nothing else.
+
 ```bash
 npm ci
 docker compose up -d db      # tests use a separate triage_test database, created automatically
