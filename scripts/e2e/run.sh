@@ -17,7 +17,7 @@ echo "Building and starting the stack..."
 (cd "$root" && LLM_PROVIDER=fake EMBEDDINGS_PROVIDER=fake docker compose up -d --build --wait >/dev/null)
 
 phases=("$@")
-[ ${#phases[@]} -eq 0 ] && phases=(phase1_api.py phase2_worker.py phase3_config.py)
+[ ${#phases[@]} -eq 0 ] && phases=(phase1_api.py phase2_worker.py phase3_config.py phase4_failures.py)
 
 failed=0
 for phase in "${phases[@]}"; do
