@@ -58,7 +58,8 @@ function scrubError(value: unknown, depth = 0): unknown {
   return scrubbed;
 }
 
-function serializeError(err: unknown): unknown {
+/** Also given to pino-http, which otherwise installs its own unscrubbed err serializer on req.log. */
+export function serializeError(err: unknown): unknown {
   return scrubError(err instanceof Error ? pino.stdSerializers.errWithCause(err) : err);
 }
 

@@ -56,6 +56,10 @@ describe('parseTriageOutput', () => {
     ).toBe(true);
   });
 
+  it('rejects a summary containing a NUL character (it could never be stored)', () => {
+    expect(parseTriageOutput({ ...valid, summary: 'Charged\u0000 twice.' }).ok).toBe(false);
+  });
+
   it('accepts a single sentence with no final punctuation', () => {
     expect(parseTriageOutput({ ...valid, summary: 'Customer wants a refund' }).ok).toBe(true);
   });
@@ -67,6 +71,10 @@ describe('parseReplyOutput', () => {
       ok: true,
       value: 'Hi Jane, sorry about that.',
     });
+  });
+
+  it('rejects a reply containing a NUL character', () => {
+    expect(parseReplyOutput({ reply: 'Hi\u0000 there' }).ok).toBe(false);
   });
 
   it('rejects an empty or missing reply', () => {

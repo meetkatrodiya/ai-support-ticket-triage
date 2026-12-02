@@ -2,13 +2,37 @@ import express, { type Express, type RequestHandler } from 'express';
 import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import { config } from '../config.ts';
-import { createLogger } from '../logger.ts';
+import { createLogger, serializeError } from '../logger.ts';
 import { healthRouter } from './health.ts';
 import { errorHandler } from './middleware/errorHandler.ts';
 import { notFound } from './middleware/notFound.ts';
 import { submitRateLimiter } from './middleware/rateLimit.ts';
 import { requestId } from './middleware/requestId.ts';
 import { v1Router } from './v1/index.ts';
+
+/**
+ * Per-request logging (req.log). pino-http builds its own child logger and, unless told otherwise,
+ * its own `err` serializer, which would bypass the base logger's scrubbing and write database error
+ * parameters (ticket text, customer emails) to the logs. So the scrubbing serializer is passed here.
+ */
+export function httpLogger(logger: Logger): RequestHandler {
+  return pinoHttp({
+    logger,
+    genReqId: (req) => req.id,
+    autoLogging: { ignore: (req) => req.url === '/health' },
+    customLogLevel: (_req, res, err) =>
+      err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
+    serializers: {
+      req: (req: { id: unknown; method: string; url: string }) => ({
+        id: req.id,
+        method: req.method,
+        url: req.url,
+      }),
+      res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
+      err: serializeError,
+    },
+  });
+}
 
 export interface AppOptions {
   readonly logger?: Logger;
@@ -36,23 +60,7 @@ export function createApp(options: AppOptions = {}): Express {
   if (trustProxyHops > 0) app.set('trust proxy', trustProxyHops);
 
   app.use(requestId);
-  app.use(
-    pinoHttp({
-      logger,
-      genReqId: (req) => req.id,
-      autoLogging: { ignore: (req) => req.url === '/health' },
-      customLogLevel: (_req, res, err) =>
-        err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
-      serializers: {
-        req: (req: { id: unknown; method: string; url: string }) => ({
-          id: req.id,
-          method: req.method,
-          url: req.url,
-        }),
-        res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
-      },
-    }),
-  );
+  app.use(httpLogger(logger));
 
   app.use(healthRouter());
   app.use(express.json({ limit: '64kb' }));

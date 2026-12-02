@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CATEGORIES, LIMITS, PRIORITIES } from '../domain/enums.ts';
+import { hasNoNul } from '../domain/text.ts';
 import type { TriageOutput } from './types.ts';
 
 /**
@@ -19,11 +20,17 @@ const TriageOutputSchema = z.strictObject({
     .trim()
     .min(1)
     .max(LIMITS.summaryMax)
-    .refine(isSingleSentence, { error: 'summary must be one sentence' }),
+    .refine(isSingleSentence, { error: 'summary must be one sentence' })
+    .refine(hasNoNul, { error: 'summary must not contain NUL characters' }),
 });
 
 const ReplyOutputSchema = z.strictObject({
-  reply: z.string().trim().min(1).max(LIMITS.replyMax),
+  reply: z
+    .string()
+    .trim()
+    .min(1)
+    .max(LIMITS.replyMax)
+    .refine(hasNoNul, { error: 'reply must not contain NUL characters' }),
 });
 
 export type ParseResult<T> =

@@ -80,6 +80,17 @@ describe('POST /v1/tickets', () => {
     expect(paths).toEqual(expect.arrayContaining(['subject', 'customerEmail']));
   });
 
+  it('rejects a NUL character in the subject or body with 400 (Postgres cannot store it)', async () => {
+    const inBody = await submit({ ...valid, body: 'abc\u0000def' });
+    const onlyNul = await submit({ ...valid, body: '\u0000' });
+    const inSubject = await submit({ ...valid, subject: 'Hi\u0000there' });
+    for (const res of [inBody, onlyNul, inSubject]) {
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    }
+    expect(inSubject.body.error.details[0].path).toBe('subject');
+  });
+
   it('rejects unknown fields so client typos are caught', async () => {
     const res = await submit({ ...valid, priority: 'urgent' });
     expect(res.status).toBe(400);

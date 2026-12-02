@@ -38,6 +38,9 @@ cases = [
     ("subject is a number", {"subject": 123, "body": "b", "customerEmail": "a@b.co"}, 400),
     ("body is null", {"subject": "a", "body": None, "customerEmail": "a@b.co"}, 400),
     ("subject is an object", {"subject": {"$ne": ""}, "body": "b", "customerEmail": "a@b.co"}, 400),
+    ("body is only a NUL character", {"subject": "a", "body": "\u0000", "customerEmail": "a@b.co"}, 400),
+    ("NUL inside the body", {"subject": "a", "body": "abc\u0000def", "customerEmail": "a@b.co"}, 400),
+    ("NUL inside the subject", {"subject": "Hi\u0000there", "body": "b", "customerEmail": "a@b.co"}, 400),
 ]
 for name, body, expected in cases:
     s, _, b = req("POST", "/v1/tickets", body)

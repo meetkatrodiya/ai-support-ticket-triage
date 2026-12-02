@@ -2,13 +2,16 @@ import { z } from 'zod';
 import { CATEGORIES, LIMITS, PRIORITIES, TICKET_STATUSES } from '../../domain/enums.ts';
 import { cursorParam } from '../../domain/cursor.ts';
 import { addDays, isIsoDay, todayUtc } from '../../domain/dates.ts';
+import { hasNoNul } from '../../domain/text.ts';
+
+const NO_NUL = { error: 'must not contain NUL (\\u0000) characters' };
 
 /** Request schemas for /v1. Objects are strict: unknown fields are a 400, which catches typos. */
 
 export const submitTicket = {
   body: z.strictObject({
-    subject: z.string().trim().min(1).max(LIMITS.subjectMax),
-    body: z.string().trim().min(1).max(LIMITS.bodyMax),
+    subject: z.string().trim().min(1).max(LIMITS.subjectMax).refine(hasNoNul, NO_NUL),
+    body: z.string().trim().min(1).max(LIMITS.bodyMax).refine(hasNoNul, NO_NUL),
     customerEmail: z.string().trim().toLowerCase().max(254).pipe(z.email()),
   }),
   // Headers are not strict: clients send many we don't care about.
